@@ -41,7 +41,7 @@ def version() -> None:
 def scan(
     target: Path = typer.Argument(..., exists=True, help="Folder to review."),
     max_steps: int = typer.Option(10, "--max-steps", help="Maximum agent steps."),
-    report_dir: Path = typer.Option(Path("reports"), "--report-dir", help="Folder for saved reports."),
+    report_dir: Path = typer.Option(Path("research/reports"), "--report-dir", help="Folder for saved reports."),
     no_report: bool = typer.Option(False, "--no-report", help="Don't save a report."),
     no_banner: bool = typer.Option(False, "--no-banner", help="Skip the logo."),
     demo: bool = typer.Option(False, "--demo", help="Use sample data to preview the interface."),

@@ -9,7 +9,7 @@ from google.genai import errors #added this line to import errors module after r
 MODEL = "gemini-3.8-flash"
 
 #finds the snippets directory relative to this file
-snippets_dir = Path(__file__).parent / "snippets"
+snippets_dir = Path(__file__).parent / "research" / "snippets"
 
 
 client = genai.Client() 

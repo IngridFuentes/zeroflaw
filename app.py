@@ -11,7 +11,6 @@ MODEL = "gemini-3.5-flash-lite"
 
 app = FastAPI(title="Code Review Agent")
 
-# Mount the static directory for CSS/JS files
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 client = genai.Client()

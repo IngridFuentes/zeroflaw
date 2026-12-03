@@ -6,7 +6,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-REPORTS_DIR = Path("reports")
+REPORTS_DIR = Path("research/reports")
 
 
 def _slug(name: str) -> str:
