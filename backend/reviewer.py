@@ -2,7 +2,10 @@ import logging
 import os
 import time
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field   # add asdict to your existing dataclasses import
+from pathlib import Path
+
+from backend import checkpoint
 
 from dotenv import load_dotenv
 from google import genai
@@ -278,19 +281,48 @@ def _wrap_up(contents, tools: RepoTools, trace: list[TraceEvent], step: int, fil
     return AgentResult("INCOMPLETE REVIEW: step limit reached. " + summary, False, step, trace,
                        findings, problems, read, True)
 
+def review_repo(repo_path: str, leads: list[Lead], max_steps: int = MAX_STEPS,
+                checkpoint_path: Path | None = None, resume: bool = False) -> AgentResult:
+    result = _run_review(repo_path, leads, max_steps, checkpoint_path, resume)
+    if checkpoint_path:
+        checkpoint.clear(checkpoint_path)  # only reached on a normal finish; a crash skips this
+    return result
 
-def review_repo(repo_path: str, leads: list[Lead], max_steps: int = MAX_STEPS) -> AgentResult:
+def _run_review(repo_path: str, leads: list[Lead], max_steps: int,
+                checkpoint_path: Path | None, resume: bool) -> AgentResult:
     tools = RepoTools(repo_path)
     dispatch = {"read_lines": tools.read_lines, "search": tools.search, "list_files": tools.list_files}  # allowlist
     trace: list[TraceEvent] = []
     files_read: set[str] = set()
     nudged = False
 
-    contents = [types.Content(role="user", parts=[types.Part(text=build_prompt(leads))])]
     all_files = tools.source_files()
     gated = False
+    fp = checkpoint.fingerprint(MODEL, SYSTEM_PROMPT, *sorted(all_files))
 
-    for step in range(1, max_steps + 1):
+    contents = None
+    start = 1
+    saved = checkpoint.load(checkpoint_path, fp) if (resume and checkpoint_path) else None
+    if saved:
+        contents = checkpoint.contents_from_json(saved["contents"])
+        trace = [TraceEvent(**e) for e in saved["trace"]]
+        files_read = set(saved["files_read"])
+        nudged, gated = saved["nudged"], saved["gated"]
+        start = saved["step"] + 1
+        log.info("Resuming from step %d", start)
+    if contents is None:
+        contents = [types.Content(role="user", parts=[types.Part(text=build_prompt(leads))])]
+
+    def _save(step: int) -> None:
+        if checkpoint_path:
+            checkpoint.save(checkpoint_path, {
+                "fingerprint": fp, "step": step, "nudged": nudged, "gated": gated,
+                "files_read": sorted(files_read),
+                "trace": [asdict(e) for e in trace],
+                "contents": checkpoint.contents_to_json(contents),
+            })
+
+    for step in range(start, max_steps + 1):
         response = _generate(contents)
 
         if not response.candidates or response.candidates[0].content is None:
@@ -307,6 +339,7 @@ def review_repo(repo_path: str, leads: list[Lead], max_steps: int = MAX_STEPS) -
             if not nudged and step < max_steps:  # ask once for a structured report
                 nudged = True
                 contents.append(types.Content(role="user", parts=[types.Part(text=NUDGE)]))
+                _save(step)
                 continue
             return AgentResult(text, True, step, trace, files_read=sorted(files_read))
 
@@ -344,6 +377,7 @@ def review_repo(repo_path: str, leads: list[Lead], max_steps: int = MAX_STEPS) -
         if accepted:
             return AgentResult(accepted[1], True, step, trace, accepted[0], [], sorted(files_read), True)
         contents.append(types.Content(role="user", parts=parts))
+        _save(step)
 
     _event(trace, max_steps, "limit", f"stopped after {max_steps} steps")
     return _wrap_up(contents, tools, trace, max_steps, files_read)
