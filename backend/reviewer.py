@@ -308,7 +308,6 @@ def _run_review(repo_path: str, leads: list[Lead], max_steps: int,
     files_read: set[str] = set()
     nudged = False
 
-    contents = [types.Content(role="user", parts=[types.Part(text=build_prompt(leads, _file_listing(tools)))])]
     all_files = tools.source_files()
     gated = False
     fp = checkpoint.fingerprint(MODEL, SYSTEM_PROMPT, *sorted(all_files))
@@ -326,7 +325,7 @@ def _run_review(repo_path: str, leads: list[Lead], max_steps: int,
     elif resume and checkpoint_path:                                                      
         _event(trace, 1, "resume", "no usable saved progress, starting fresh") 
     if contents is None:
-        contents = [types.Content(role="user", parts=[types.Part(text=build_prompt(leads))])]
+        contents = [types.Content(role="user", parts=[types.Part(text=build_prompt(leads, _file_listing(tools)))])]
 
     def _save(step: int) -> None:
         if checkpoint_path:
