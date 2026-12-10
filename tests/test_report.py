@@ -1,6 +1,6 @@
 import json
 
-from zeroflaw.report import save_report
+from cli.report import save_report
 
 
 def test_save_report_writes_json_into_the_folder(tmp_path):
