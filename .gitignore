@@ -4,3 +4,4 @@ __pycache__/
 *.pyc
 pathreports/
 __pycache__/
+.zeroflaw/
