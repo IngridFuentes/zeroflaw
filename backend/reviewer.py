@@ -309,7 +309,9 @@ def _run_review(repo_path: str, leads: list[Lead], max_steps: int,
         files_read = set(saved["files_read"])
         nudged, gated = saved["nudged"], saved["gated"]
         start = saved["step"] + 1
-        log.info("Resuming from step %d", start)
+        _event(trace, start, "resume", f"continuing from saved step {saved['step']}")   
+    elif resume and checkpoint_path:                                                      
+        _event(trace, 1, "resume", "no usable saved progress, starting fresh") 
     if contents is None:
         contents = [types.Content(role="user", parts=[types.Part(text=build_prompt(leads))])]
 

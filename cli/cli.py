@@ -1,4 +1,4 @@
-"""ZeroFlaw command-line interface."""
+"""ZeroFlaw command-line interface.""" 
 from __future__ import annotations
 
 import json
@@ -14,6 +14,7 @@ from datetime import datetime
 from .report import save_report
 
 from . import __version__, engine, ui
+from backend import checkpoint
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="ZeroFlaw: AI security code review for your terminal.")
 
@@ -26,9 +27,17 @@ def _py_files(target: Path) -> list[Path]:
     return [p for p in sorted(target.rglob("*.py")) if not SKIP_DIRS & set(p.parts)]
 
 
-def _fail(message: str) -> None:
+def _fail(message: str, hint: str | None = None) -> None:
     ui.console.print(Text(f"\n  ✗ {message}", style="red"))
+    if hint:
+        ui.console.print(Text(f"  {hint}", style=ui.MUTED))
     raise typer.Exit(2)
+
+
+def _resume_hint(ckpt: Path, target: Path) -> str | None:
+    if ckpt.exists():
+        return f"Progress saved. Continue with: python3 -m cli scan {target} --resume"
+    return None
 
 
 @app.command()
@@ -45,6 +54,7 @@ def scan(
     no_report: bool = typer.Option(False, "--no-report", help="Don't save a report."),
     no_banner: bool = typer.Option(False, "--no-banner", help="Skip the logo."),
     demo: bool = typer.Option(False, "--demo", help="Use sample data to preview the interface."),
+    resume: bool = typer.Option(False, "--resume", help="Continue the last interrupted scan of this folder."),
 ) -> None:
     """Review code for security issues."""
     if not demo and not target.is_dir():
@@ -69,6 +79,7 @@ def scan(
     ui.note(f"{len(leads)} leads")
     ui.console.print()
 
+    ckpt = checkpoint.checkpoint_path(str(target))
     ui.section("Reviewing with agent")
     started = time.time()
     try:
@@ -78,9 +89,12 @@ def scan(
                 ui.step_done(n, tool, detail)
                 status.update("Writing final answer..." if n >= max_steps else f"Step {n + 1}/{max_steps} thinking...")
 
-            result = run_review(target, leads, max_steps, on_step, ui.note)
+            result = run_review(target, leads, max_steps, on_step, ui.note,
+                                checkpoint_path=ckpt, resume=resume)
+    except KeyboardInterrupt:
+        _fail("Interrupted.", _resume_hint(ckpt, target))
     except Exception as e:
-        _fail(f"Agent failed: {e}")
+        _fail(f"Agent failed: {e}", _resume_hint(ckpt, target))
     elapsed = time.time() - started
 
     ui.console.print()

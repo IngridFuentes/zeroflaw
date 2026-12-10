@@ -52,7 +52,8 @@ def _code_around(target: Path, f) -> tuple[str | None, int]:
     start = max(1, f.start_line - 1)
     return "\n".join(lines[start - 1 : min(len(lines), f.end_line + 1)]), start
 
-def real_review(target: Path, leads: list, max_steps: int, on_step: OnStep, on_note: OnNote) -> dict:
+def real_review(target: Path, leads: list, max_steps: int, on_step: OnStep, on_note: OnNote,
+                checkpoint_path: Path | None = None, resume: bool = False) -> dict:
     from backend.reviewer import review_repo
 
     class Bridge(logging.Handler):
@@ -67,7 +68,7 @@ def real_review(target: Path, leads: list, max_steps: int, on_step: OnStep, on_n
                 if type_ == "tool_call":
                     name, _, rest = str(text).partition("(")
                     on_step(step, name, _describe(name, rest.rstrip(")")))
-                elif type_ in ("error", "limit"):
+                elif type_ in ("error", "limit", "resume"):
                     on_note(str(text))
 
     logger = logging.getLogger("backend.reviewer")
@@ -77,7 +78,8 @@ def real_review(target: Path, leads: list, max_steps: int, on_step: OnStep, on_n
     logger.setLevel(logging.INFO)
     logger.propagate = False
     try:
-        result = review_repo(str(target), leads, max_steps)
+        result = review_repo(str(target), leads, max_steps,
+                            checkpoint_path=checkpoint_path, resume=resume)
     finally:
         logger.removeHandler(handler)
         logger.setLevel(old_level)
@@ -139,15 +141,16 @@ def demo_static(target: Path) -> list:
     return [None] * 4  # four placeholder leads
 
 
-def demo_review(target: Path, leads: list, max_steps: int, on_step: OnStep, on_note: OnNote) -> dict:
+def demo_review(target: Path, leads: list, max_steps: int, on_step: OnStep, on_note: OnNote,
+                checkpoint_path: Path | None = None, resume: bool = False) -> dict:
     for i, (tool, detail) in enumerate(DEMO_STEPS, start=1):
         time.sleep(1.0)
         on_step(i, tool, detail)
     return {"steps": len(DEMO_STEPS), "complete": True, "text": "", "findings": DEMO_FINDINGS, "trace": []}
 
-def model_name(demo: bool = False) -> str:
-    if demo:
-        return "demo"
-    from backend.reviewer import MODEL
+# def model_name(demo: bool = False) -> str:
+#     if demo:
+#         return "demo"
+#     from backend.reviewer import MODEL
 
-    return MODEL
+#     return MODEL

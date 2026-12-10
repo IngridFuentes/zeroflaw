@@ -321,3 +321,61 @@ def test_severity_is_set_from_the_cwe_table(monkeypatch, repo):
     )
     result = run(monkeypatch, repo, model)
     assert result.findings[0].severity.value == "critical"
+
+# ---------- checkpoints ----------
+
+class CrashingModel(ScriptedModel):
+    """Works like ScriptedModel, but raises on the Nth call (a simulated crash)."""
+
+    def __init__(self, crash_on, *replies):
+        super().__init__(*replies)
+        self.crash_on = crash_on
+
+    def __call__(self, contents, config=None):
+        if len(self.sent) + 1 == self.crash_on:
+            raise RuntimeError("simulated crash")
+        return super().__call__(contents, config)
+
+
+READ_VIEWS = reply(call("read_lines", path="views.py", start_line=1, end_line=4))
+
+
+def test_resume_continues_after_a_crash(monkeypatch, repo, tmp_path_factory):
+    # the checkpoint lives OUTSIDE the scanned folder, so it can't change the file list
+    ck = tmp_path_factory.mktemp("checkpoints") / "ck.json"
+
+    # run 1: step 1 works, the model call in step 2 crashes
+    monkeypatch.setattr(reviewer, "_generate", CrashingModel(2, READ_VIEWS, submit(finding())))
+    with pytest.raises(RuntimeError):
+        reviewer.review_repo(repo, [], max_steps=5, checkpoint_path=ck)
+    assert ck.exists()  # progress survived the crash
+
+    # run 2: resume. The model should only be asked for step 2.
+    second = ScriptedModel(submit(finding()))
+    monkeypatch.setattr(reviewer, "_generate", second)
+    result = reviewer.review_repo(repo, [], max_steps=5, checkpoint_path=ck, resume=True)
+
+    assert len(second.sent) == 1                 # one model call, not two
+    assert len(second.sent[0]) == 3              # it saw prompt + step 1's call + step 1's result
+    assert result.complete is True and len(result.findings) == 1
+    assert result.steps_used == 2
+    assert result.files_read == ["views.py"]     # remembered from before the crash
+    assert any(e.type == "resume" for e in result.trace)
+    assert not ck.exists()                       # cleaned up after a normal finish
+
+
+def test_resume_starts_fresh_when_the_repo_changed(monkeypatch, repo, tmp_path, tmp_path_factory):
+    ck = tmp_path_factory.mktemp("checkpoints") / "ck.json"
+
+    monkeypatch.setattr(reviewer, "_generate", CrashingModel(2, READ_VIEWS, submit(finding())))
+    with pytest.raises(RuntimeError):
+        reviewer.review_repo(repo, [], max_steps=5, checkpoint_path=ck)
+
+    (tmp_path / "other.py").write_text("x = 1\n")  # the file list changed: the save is stale
+
+    second = ScriptedModel(submit(finding()))
+    monkeypatch.setattr(reviewer, "_generate", second)
+    result = reviewer.review_repo(repo, [], max_steps=5, checkpoint_path=ck, resume=True)
+
+    assert len(second.sent[0]) == 1              # fresh start: only the first prompt
+    assert any("starting fresh" in e.data for e in result.trace if e.type == "resume")
