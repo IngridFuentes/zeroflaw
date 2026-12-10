@@ -63,7 +63,7 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "list_files",
-        "description": "List the readable text files in the repository, or in one subfolder, with line counts. Use this first to see what exists.",
+        "description": "List the readable text files in one subfolder of the repository, or filter by extension, with line counts. The full repository list is already in the first message.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -158,8 +158,19 @@ def _event(trace: list[TraceEvent], step: int, type_: str, data: str) -> None:
     trace.append(TraceEvent(step, type_, short))
     log.info("[%d] %s: %s", step, type_, short.replace("\n", " ⏎ "))
 
+MAX_LISTING_CHARS = 6000
 
-def build_prompt(leads: list[Lead]) -> str:
+
+def _file_listing(tools: RepoTools) -> str:
+    """The repo's file list for the first prompt. Cut off for huge repos."""
+    text = tools.list_files()
+    if text.startswith("ERROR"):
+        return ""
+    if len(text) > MAX_LISTING_CHARS:
+        text = text[:MAX_LISTING_CHARS] + "\n... (list cut off; call list_files with a path to see more)"
+    return text
+
+def build_prompt(leads: list[Lead], file_listing: str = "") -> str:
     if leads:
         rows = "\n".join(
             f"{l.id} [{l.severity}] {l.rule_id} {l.file}:{l.start_line}-{l.end_line} :: {l.message}"
@@ -167,7 +178,8 @@ def build_prompt(leads: list[Lead]) -> str:
         )
     else:
         rows = "(The static analyzer found no leads. Look through the repo on your own.)"
-    return f"Review this repository.\n<leads>\n{rows}\n</leads>"
+    files = f"\n<files>\n{file_listing}\n</files>" if file_listing else ""
+    return f"Review this repository.{files}\n<leads>\n{rows}\n</leads>"
 
 
 def _clean_args(args: dict) -> dict:
@@ -286,7 +298,7 @@ def review_repo(repo_path: str, leads: list[Lead], max_steps: int = MAX_STEPS) -
     files_read: set[str] = set()
     nudged = False
 
-    contents = [types.Content(role="user", parts=[types.Part(text=build_prompt(leads))])]
+    contents = [types.Content(role="user", parts=[types.Part(text=build_prompt(leads, _file_listing(tools)))])]
     all_files = tools.source_files()
     gated = False
 
