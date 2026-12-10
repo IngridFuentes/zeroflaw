@@ -379,3 +379,20 @@ def test_resume_starts_fresh_when_the_repo_changed(monkeypatch, repo, tmp_path, 
 
     assert len(second.sent[0]) == 1              # fresh start: only the first prompt
     assert any("starting fresh" in e.data for e in result.trace if e.type == "resume")
+def test_prompt_includes_file_listing():
+    prompt = reviewer.build_prompt([], "views.py (4 lines)")
+    assert "<files>" in prompt and "views.py (4 lines)" in prompt
+
+
+def test_first_model_call_already_knows_the_files(monkeypatch, repo):
+    model = ScriptedModel(reply(text="done"))
+    run(monkeypatch, repo, model)
+    first_prompt = model.sent[0][0].parts[0].text
+    assert "views.py" in first_prompt
+
+
+def test_file_listing_is_cut_when_huge(tmp_path, monkeypatch):
+    for i in range(30):
+        (tmp_path / f"f{i}.py").write_text("x\n")
+    monkeypatch.setattr(reviewer, "MAX_LISTING_CHARS", 50)
+    assert "cut off" in reviewer._file_listing(RepoTools(str(tmp_path)))
