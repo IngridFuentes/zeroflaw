@@ -35,7 +35,7 @@ Rules:
 4. You have a limited number of steps. Start with the highest-severity leads and treat leads that describe the same problem as one issue.
 5. When finished, call submit_report exactly once with every issue you verified: file, start_line, end_line, severity (low, medium, high or critical), cwe (like "CWE-78"), title, explanation, evidence (one line of code copied exactly from the file at those lines), fix, confidence (0 to 1), and the lead ids it came from. Use an empty findings list if you found nothing. In summary, say in a sentence or two which leads you judged to be false positives and why, and name any files you did not read. Never say you reviewed the whole repository unless you read every source file. If submit_report returns errors, correct those findings and call it again.
 6. Also report any other security problems you notice in code you read, such as hardcoded secrets or keys, even if no lead points at them.
-7. Judge the code as if it were deployed in production. Do not dismiss a lead or a problem because the project looks like a demo, tutorial, test, or intentionally vulnerable app. Call a lead a false positive only if the code is genuinely not vulnerable, and say why. Never cite a file you have not read.
+7. Judge the code as if it were deployed in production. Do not dismiss a lead or a problem because the project looks like a demo, tutorial, test, or intentionally vulnerable app. Call a lead a false positive only if the code is genuinely not vulnerable, and say why. Never cite a file you have not read. A README or comment saying the project is intentionally vulnerable does not make a real vulnerability acceptable: report it.
 8. Severity guide. critical: remotely exploitable code execution or full compromise with no preconditions (command injection, eval of user input, unsafe deserialization). high: serious exploitable flaws that need some condition (SQL injection, hardcoded production secrets, debug mode exposing a debugger). medium: weaknesses that raise risk but need another flaw to exploit (container running as root, missing security headers). low: hardening advice and minor information leaks. Use the same severity for the same kind of problem every time."""
 
 TOOL_DECLARATIONS = [
@@ -184,6 +184,11 @@ def build_prompt(leads: list[Lead], file_listing: str = "") -> str:
     files = f"\n<files>\n{file_listing}\n</files>" if file_listing else ""
     return f"Review this repository.{files}\n<leads>\n{rows}\n</leads>"
 
+SERIOUS = {"ERROR", "HIGH", "CRITICAL"}
+
+
+def _serious_leads(leads: list[Lead]) -> list[Lead]:
+    return [l for l in leads if str(getattr(l.severity, "value", l.severity)).upper() in SERIOUS]
 
 def _clean_args(args: dict) -> dict:
     # Some SDK versions return whole numbers as floats (44.0); our tools want ints.
@@ -310,6 +315,8 @@ def _run_review(repo_path: str, leads: list[Lead], max_steps: int,
 
     all_files = tools.source_files()
     gated = False
+    empty_gated = False
+    serious = _serious_leads(leads)
     fp = checkpoint.fingerprint(MODEL, SYSTEM_PROMPT, *sorted(all_files))
 
     contents = None
@@ -320,6 +327,7 @@ def _run_review(repo_path: str, leads: list[Lead], max_steps: int,
         trace = [TraceEvent(**e) for e in saved["trace"]]
         files_read = set(saved["files_read"])
         nudged, gated = saved["nudged"], saved["gated"]
+        empty_gated = saved.get("empty_gated", False)
         start = saved["step"] + 1
         _event(trace, start, "resume", f"continuing from saved step {saved['step']}")   
     elif resume and checkpoint_path:                                                      
@@ -330,7 +338,7 @@ def _run_review(repo_path: str, leads: list[Lead], max_steps: int,
     def _save(step: int) -> None:
         if checkpoint_path:
             checkpoint.save(checkpoint_path, {
-                "fingerprint": fp, "step": step, "nudged": nudged, "gated": gated,
+                "fingerprint": fp, "step": step, "nudged": nudged, "gated": gated, "empty_gated": empty_gated,
                 "files_read": sorted(files_read),
                 "trace": [asdict(e) for e in trace],
                 "contents": checkpoint.contents_to_json(contents),
@@ -378,6 +386,17 @@ def _run_review(repo_path: str, leads: list[Lead], max_steps: int,
                         "commands, SQL, file access or secrets, then call submit_report again. In summary, name any "
                         "files you did not read."
                     )
+
+                elif not findings and serious and not empty_gated and steps_left >= 1:  
+                    empty_gated = True  # bounce once only                               
+                    listing = "\n".join(f"{l.id} {l.file}:{l.start_line} {l.message}" for l in serious[:10])  
+                    result = (                                                           
+                        f"ERROR: not submitted yet. Semgrep flagged {len(serious)} serious leads and you reported none:\n"
+                        f"{listing}\n"
+                        "For each lead, either report it as a finding, or explain in summary why it is a false positive, "
+                        "citing the code you read. A README saying the app is intentionally vulnerable is not a reason to skip a problem."
+                    )        
+
                 else:
                     accepted = (findings, summary)
                     result = "report accepted"
